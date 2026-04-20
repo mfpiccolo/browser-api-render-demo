@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>iii browser worker</title>
+  </head>
+  <body>
+    <main>
+      <p id="status">Connecting…</p>
+      <p id="line1"></p>
+      <p id="line2"></p>
+      <p>localStorage demo key <code>demo:kv</code>: <span id="kv">—</span></p>
+      <canvas id="cv" width="360" height="100"></canvas>
+      <pre id="log"></pre>
+      <button type="button" id="go">Run backend demo</button>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
