@@ -8,7 +8,9 @@ const logger = new Logger();
 
 const MAX_BEAT = 4;
 const STATE_SCOPE = 'expense-tutorial';
-const SESSION_KEY = 'current';
+const UI_KEY = 'ui';
+const SESSION_KEY = 'session';
+const TAB_PREFIX = 'browser::tab::';
 
 function sleep(ms: number) {
   return new Promise<void>((r) => setTimeout(r, ms));
@@ -24,7 +26,6 @@ function mulberry32(seed: number) {
   };
 }
 
-/** Nested “ERP-shaped” payload — complexity stays in the worker, not the browser. */
 function buildExpenseReport(seed: number) {
   const r = mulberry32(seed);
   const pick = (a: number, b: number) => a + r() * (b - a);
@@ -77,16 +78,12 @@ const EXPLAIN: Record<number, BeatExplain> = {
           'Orchestrator derived a report id from the session seed and told the browser to show it.',
       },
       {
-        title: 'Persist draft key',
-        detail: 'localStorage saved the case id so refresh shows the same run.',
-      },
-      {
         title: 'Live validation sweep',
         detail:
-          'One handler looped with sleep + many trigger calls. No setInterval in the browser.',
+          'One handler looped with sleep + state writes. No setInterval in the browser.',
       },
     ],
-    iii: 'Each UI tick was an engine-routed trigger to a tiny browser handler.',
+    iii: 'Each UI tick was a state::set fan-out via state-type triggers.',
   },
   1: {
     title: '2 · Policy and risk checks',
@@ -97,24 +94,24 @@ const EXPLAIN: Record<number, BeatExplain> = {
       {
         title: 'Batch updates',
         detail:
-          'Each tick added another rule outcome. Could be a React table; here it is plain text.',
+          'Each tick updated a rule outcome. Could be a React table; here it is plain text.',
       },
       { title: 'Risk readout', detail: 'Rolling hints like an ops console.' },
     ],
-    iii: 'Arrays from the worker become lines — one handler appends text.',
+    iii: 'Arrays from the worker become lines — one snapshot, every tab in sync.',
   },
   2: {
     title: '3 · Full report payload',
     summary:
-      'ERP-shaped JSON: lines, FX, policy. The browser does not parse it — it only displays what the worker sends.',
+      'ERP-shaped JSON: lines, FX, policy. The browser does not parse it — it only displays what state holds.',
     happened: [
       {
         title: 'Compile sweep',
         detail: 'Progress while the worker pretends to roll up buckets (timing only).',
       },
-      { title: 'Ship the blob', detail: 'One trigger filled the <pre> with stringified JSON.' },
+      { title: 'Ship the blob', detail: 'One snapshot put the JSON into the <pre>.' },
     ],
-    iii: 'Heavy objects cross once; the tab is a dumb viewer.',
+    iii: 'Heavy objects cross once via state; tabs are dumb viewers.',
   },
   3: {
     title: '4 · Approver decision',
@@ -123,250 +120,230 @@ const EXPLAIN: Record<number, BeatExplain> = {
     happened: [
       {
         title: 'Visual state',
-        detail: 'CSS variables carried “approved” styling from the server-driven sequence.',
+        detail: 'CSS variables carried “approved” styling from the snapshot.',
       },
       {
         title: 'Confidence sweep',
         detail: 'Numbers ramped to mimic model confidence settling.',
       },
     ],
-    iii: 'Ordered triggers behave like a short chain of services — iii routes them.',
+    iii: 'Ordered state writes drive every connected tab simultaneously.',
   },
   4: {
     title: '5 · Post to accounting',
     summary:
-      'Commit: storage + title + optional beep — three Web APIs, three handlers.',
+      'Commit: title + audible chime — Web APIs invoked per-tab.',
     happened: [
-      { title: 'Write checkpoint', detail: 'localStorage holds a small JSON blob for this demo.' },
-      {
-        title: 'Notify',
-        detail: 'Title + beep = “saved” (audio needs a prior user gesture).',
-      },
+      { title: 'Notify', detail: 'Title + beep = “saved” (audio needs a prior user gesture).' },
     ],
     iii: 'One orchestrator file; the browser only exposes capability functions.',
   },
 };
 
-type Stats = { triggerCount: number; durationMs: number };
+type Op = { fn: string; payload: Record<string, unknown> };
 
-function createCounter() {
-  let triggerCount = 0;
-  const t0 = Date.now();
-  async function tri(req: Parameters<(typeof iii)['trigger']>[0]) {
-    triggerCount += 1;
-    return iii.trigger(req);
-  }
-  function stats(): Stats {
-    return { triggerCount, durationMs: Date.now() - t0 };
-  }
-  return { tri, stats };
-}
-
-type Tri = ReturnType<typeof createCounter>['tri'];
-
-async function setText(tri: Tri, id: string, text: string) {
-  await tri({ function_id: 'browser::dom::setText', payload: { id, text } });
-}
-async function appendText(tri: Tri, id: string, text: string) {
-  await tri({ function_id: 'browser::dom::appendText', payload: { id, text } });
-}
-async function clearChildren(tri: Tri, id: string) {
-  await tri({ function_id: 'browser::dom::clearChildren', payload: { id } });
-}
-async function createEl(
-  tri: Tri,
-  el: {
-    parentId: string;
-    tag: string;
-    id?: string;
-    className?: string;
-    text?: string;
-    attributes?: Record<string, string>;
-  },
-) {
-  await tri({ function_id: 'browser::dom::createElement', payload: el });
-}
-async function setAttr(tri: Tri, id: string, name: string, value: string) {
-  await tri({
-    function_id: 'browser::dom::setAttribute',
-    payload: { id, name, value },
-  });
-}
-async function setProp(tri: Tri, id: string, name: string, value: unknown) {
-  await tri({
-    function_id: 'browser::dom::setProperty',
-    payload: { id, name, value },
-  });
-}
-async function getProp<T = unknown>(tri: Tri, id: string, name: string): Promise<T> {
-  const r = (await tri({
-    function_id: 'browser::dom::getProperty',
-    payload: { id, name },
-  })) as { value: T };
-  return r.value;
-}
-async function setStyle(tri: Tri, id: string, name: string, value: string) {
-  await tri({
-    function_id: 'browser::dom::setStyle',
-    payload: { id, name, value },
-  });
-}
-async function setCssVar(tri: Tri, name: string, value: string) {
-  await tri({
-    function_id: 'browser::dom::setCssVariable',
-    payload: { name, value },
-  });
-}
-async function setTitle(tri: Tri, title: string) {
-  await tri({ function_id: 'browser::document::setTitle', payload: { title } });
-}
-async function localSet(tri: Tri, key: string, value: string) {
-  await tri({
-    function_id: 'browser::storage::local::set',
-    payload: { key, value },
-  });
-}
-async function beep(tri: Tri, freq: number, ms: number) {
-  await tri({ function_id: 'browser::audio::beep', payload: { freq, ms } });
-}
-async function appendLogLine(tri: Tri, id: string, line: string) {
-  // Append "(line)\n" with a leading newline only if not first entry.
-  const existing = await getProp<string>(tri, id, 'textContent');
-  const prefix = existing ? '\n' : '';
-  await appendText(tri, id, `${prefix}${line}`);
-}
-async function setProgress(tri: Tri, value: number) {
-  const v = Math.max(0, Math.min(100, Math.round(value)));
-  await setStyle(tri, 'progressBar', 'width', `${v}%`);
-  await setAttr(tri, 'progressWrap', 'aria-valuenow', String(v));
-  await setCssVar(tri, '--tutorial-progress', `${v}%`);
-}
-
-async function bindEvent(
-  tri: Tri,
-  id: string,
-  event: string,
-  function_id: string,
-  payload: unknown = {},
-) {
-  await tri({
-    function_id: 'browser::dom::addEventListener',
-    payload: { id, event, trigger: { function_id, payload } },
-  });
-}
-
-type ChromePayload = {
+type UiState = {
   status: string;
   stepLabel: string;
   startDisabled: boolean;
   nextDisabled: boolean;
-  autoDisabled: boolean;
+  autoChain: boolean;
+  callout: string;
+  headline: string;
+  liveMetricA: string;
+  liveMetricB: string;
+  checklist: string;
+  reportJson: string;
+  eventLog: string;
+  progressPct: number;
+  accent: string;
+  title: string;
+  explain: BeatExplain | null;
+  explainStats: { triggerCount: number; durationMs: number } | null;
+  explainChainAll: boolean;
 };
 
-async function applyChrome(tri: Tri, c: ChromePayload) {
-  await setText(tri, 'status', c.status);
-  await setText(tri, 'stepLabel', c.stepLabel);
-  await setProp(tri, 'start', 'disabled', c.startDisabled);
-  await setProp(tri, 'next', 'disabled', c.nextDisabled);
-  await setProp(tri, 'autoChain', 'disabled', c.autoDisabled);
+function defaultUi(): UiState {
+  return {
+    status: 'Ready — press Start',
+    stepLabel: '',
+    startDisabled: false,
+    nextDisabled: true,
+    autoChain: false,
+    callout: '—',
+    headline: '—',
+    liveMetricA: '—',
+    liveMetricB: '—',
+    checklist: '—',
+    reportJson: '—',
+    eventLog: '',
+    progressPct: 0,
+    accent: '#475569',
+    title: 'iii · expense approval demo',
+    explain: null,
+    explainStats: null,
+    explainChainAll: false,
+  };
 }
 
-async function renderExplain(
-  tri: Tri,
-  beat: number,
-  explain: BeatExplain,
-  invStats: Stats,
-  chainAll: boolean,
-) {
-  const root = 'explain';
-  const ns = `explain-${beat}-${Date.now().toString(36)}`;
-  await clearChildren(tri, root);
+let ui: UiState = defaultUi();
+let generation = 0;
 
-  await createEl(tri, { parentId: root, tag: 'h2', id: `${ns}-h2`, text: explain.title });
+function buildOps(u: UiState): Op[] {
+  const ops: Op[] = [
+    { fn: 'setTitle', payload: { title: u.title } },
+    { fn: 'setText', payload: { id: 'status', text: u.status } },
+    { fn: 'setText', payload: { id: 'stepLabel', text: u.stepLabel } },
+    { fn: 'setProperty', payload: { id: 'start', name: 'disabled', value: u.startDisabled } },
+    { fn: 'setProperty', payload: { id: 'next', name: 'disabled', value: u.nextDisabled } },
+    { fn: 'setProperty', payload: { id: 'autoChain', name: 'checked', value: u.autoChain } },
+    { fn: 'setText', payload: { id: 'callout', text: u.callout } },
+    { fn: 'setText', payload: { id: 'headline', text: u.headline } },
+    { fn: 'setText', payload: { id: 'liveMetricA', text: u.liveMetricA } },
+    { fn: 'setText', payload: { id: 'liveMetricB', text: u.liveMetricB } },
+    { fn: 'setText', payload: { id: 'checklist', text: u.checklist } },
+    { fn: 'setText', payload: { id: 'reportJson', text: u.reportJson } },
+    { fn: 'setText', payload: { id: 'eventLog', text: u.eventLog } },
+    { fn: 'setStyle', payload: { id: 'progressBar', name: 'width', value: `${u.progressPct}%` } },
+    {
+      fn: 'setAttribute',
+      payload: { id: 'progressWrap', name: 'aria-valuenow', value: String(u.progressPct) },
+    },
+    { fn: 'setCssVariable', payload: { name: '--accent', value: u.accent } },
+    {
+      fn: 'setCssVariable',
+      payload: { name: '--tutorial-progress', value: `${u.progressPct}%` },
+    },
+    { fn: 'clearChildren', payload: { id: 'explain' } },
+  ];
 
-  if (chainAll) {
-    await createEl(tri, {
-      parentId: root,
-      tag: 'p',
-      id: `${ns}-mode`,
-      className: 'modeNote',
-      text: 'All five steps ran in one long orchestrator call (chainAll).',
+  if (!u.explain) {
+    ops.push({
+      fn: 'createElement',
+      payload: {
+        parentId: 'explain',
+        tag: 'p',
+        className: 'muted',
+        text: 'Press Start to run step 1.',
+      },
     });
+    return ops;
   }
 
-  await createEl(tri, {
-    parentId: root,
-    tag: 'p',
-    id: `${ns}-summary`,
-    className: 'summary',
-    text: explain.summary,
+  const ns = `explain-${u.explain.title.replace(/\W+/g, '_').slice(0, 24)}`;
+  ops.push({
+    fn: 'createElement',
+    payload: { parentId: 'explain', tag: 'h2', text: u.explain.title },
   });
-
-  await createEl(tri, {
-    parentId: root,
-    tag: 'p',
-    id: `${ns}-olLabel`,
-    className: 'explainOlLabel',
-    text: 'What happened (step by step)',
+  if (u.explainChainAll) {
+    ops.push({
+      fn: 'createElement',
+      payload: {
+        parentId: 'explain',
+        tag: 'p',
+        className: 'modeNote',
+        text: 'All five steps ran in one long orchestrator call (chainAll).',
+      },
+    });
+  }
+  ops.push({
+    fn: 'createElement',
+    payload: { parentId: 'explain', tag: 'p', className: 'summary', text: u.explain.summary },
+  });
+  ops.push({
+    fn: 'createElement',
+    payload: {
+      parentId: 'explain',
+      tag: 'p',
+      className: 'explainOlLabel',
+      text: 'What happened (step by step)',
+    },
   });
 
   const olId = `${ns}-ol`;
-  await createEl(tri, { parentId: root, tag: 'ol', id: olId });
-
-  for (let i = 0; i < explain.happened.length; i++) {
-    const step = explain.happened[i]!;
-    const liId = `${ns}-li-${i}`;
-    await createEl(tri, { parentId: olId, tag: 'li', id: liId });
-    await createEl(tri, { parentId: liId, tag: 'strong', id: `${liId}-strong`, text: step.title });
-    await appendText(tri, liId, ` — ${step.detail}`);
-  }
+  ops.push({
+    fn: 'createElement',
+    payload: { parentId: 'explain', tag: 'ol', id: olId },
+  });
+  u.explain.happened.forEach((step, i) => {
+    const liId = `${olId}-li-${i}`;
+    ops.push({ fn: 'createElement', payload: { parentId: olId, tag: 'li', id: liId } });
+    ops.push({ fn: 'createElement', payload: { parentId: liId, tag: 'strong', text: step.title } });
+    ops.push({ fn: 'appendText', payload: { id: liId, text: ` — ${step.detail}` } });
+  });
 
   const iiiPid = `${ns}-iii`;
-  await createEl(tri, { parentId: root, tag: 'p', id: iiiPid, className: 'iiiPoint' });
-  await createEl(tri, {
-    parentId: iiiPid,
-    tag: 'strong',
-    id: `${iiiPid}-strong`,
-    text: 'iii takeaway',
+  ops.push({
+    fn: 'createElement',
+    payload: { parentId: 'explain', tag: 'p', id: iiiPid, className: 'iiiPoint' },
   });
-  await appendText(tri, iiiPid, ` — ${explain.iii}`);
+  ops.push({
+    fn: 'createElement',
+    payload: { parentId: iiiPid, tag: 'strong', text: 'iii takeaway' },
+  });
+  ops.push({ fn: 'appendText', payload: { id: iiiPid, text: ` — ${u.explain.iii}` } });
 
-  const statsId = `${ns}-stats`;
-  await createEl(tri, { parentId: root, tag: 'p', id: statsId, className: 'stats' });
-  await createEl(tri, {
-    parentId: statsId,
-    tag: 'strong',
-    id: `${statsId}-strong`,
-    text: 'This invocation',
-  });
-  await appendText(
-    tri,
-    statsId,
-    ` — ${invStats.triggerCount} engine → browser triggers in ${(invStats.durationMs / 1000).toFixed(2)}s.`,
-  );
+  if (u.explainStats) {
+    const statsId = `${ns}-stats`;
+    ops.push({
+      fn: 'createElement',
+      payload: { parentId: 'explain', tag: 'p', id: statsId, className: 'stats' },
+    });
+    ops.push({
+      fn: 'createElement',
+      payload: { parentId: statsId, tag: 'strong', text: 'This invocation' },
+    });
+    ops.push({
+      fn: 'appendText',
+      payload: {
+        id: statsId,
+        text: ` — ${u.explainStats.triggerCount} state writes in ${(u.explainStats.durationMs / 1000).toFixed(2)}s.`,
+      },
+    });
+  }
+  return ops;
 }
 
-/** Engine KV — see iii-state-management skill (`state::set`). */
-async function persistSessionState(seed: number, beat: number, reportId: string) {
+let publishCount = 0;
+let publishStart = 0;
+function resetPublishCounter() {
+  publishCount = 0;
+  publishStart = Date.now();
+}
+function getPublishStats() {
+  return { triggerCount: publishCount, durationMs: Date.now() - publishStart };
+}
+
+async function publish() {
+  generation += 1;
+  publishCount += 1;
+  const ops = buildOps(ui);
+  await iii.trigger({
+    function_id: 'state::set',
+    payload: {
+      scope: STATE_SCOPE,
+      key: UI_KEY,
+      value: { generation, ops, ts: Date.now() },
+    },
+  });
+}
+
+function appendLog(line: string) {
+  ui.eventLog = ui.eventLog ? `${ui.eventLog}\n${line}` : line;
+}
+
+async function persistSession(seed: number, lastBeat: number, reportId: string) {
   await iii.trigger({
     function_id: 'state::set',
     payload: {
       scope: STATE_SCOPE,
       key: SESSION_KEY,
-      value: { seed, lastBeat: beat, reportId, updatedAt: Date.now() },
-    },
-  });
-  await iii.trigger({
-    function_id: 'state::set',
-    payload: {
-      scope: STATE_SCOPE,
-      key: `session:${seed}`,
-      value: { lastBeat: beat, reportId, updatedAt: Date.now() },
+      value: { seed, lastBeat, reportId, updatedAt: Date.now() },
     },
   });
 }
 
-async function readSessionState(): Promise<
+async function readSession(): Promise<
   { seed: number; lastBeat: number; reportId: string } | null
 > {
   const r = (await iii.trigger({
@@ -386,38 +363,24 @@ async function enqueueAuditEvent(seed: number, beat: number, reportId: string) {
   logger.info('audit enqueue', { messageReceiptId: result?.messageReceiptId, seed, beat });
 }
 
-async function emitExplainAndChrome(
-  tri: Tri,
-  beat: number,
-  explain: BeatExplain,
-  invStats: Stats,
-  chainAll: boolean,
-  chrome: ChromePayload,
-) {
-  await renderExplain(tri, beat, explain, invStats, chainAll);
-  await applyChrome(tri, chrome);
-}
-
-async function runValidationSweep(tri: Tri, seed: number) {
+async function runValidationSweep(seed: number) {
   const r = mulberry32(seed ^ 0xace);
   const ticks = 20;
   for (let i = 0; i < ticks; i++) {
     const pct = Math.round(((i + 1) / ticks) * 100);
     const fraud = Math.max(2, 22 - (i / Math.max(1, ticks - 1)) * 18 + r() * 2);
-    await setText(tri, 'liveMetricA', `Validation ${pct}% complete`);
-    await setText(tri, 'liveMetricB', `Model: duplicate-risk ~ ${fraud.toFixed(1)}%`);
-    await setProgress(tri, pct);
-    const callout =
+    ui.liveMetricA = `Validation ${pct}% complete`;
+    ui.liveMetricB = `Model: duplicate-risk ~ ${fraud.toFixed(1)}%`;
+    ui.progressPct = pct;
+    ui.callout =
       i % 4 === 0 ? 'Engine-driven UI' : i % 4 === 1 ? 'No client timer' : 'Ordered triggers';
-    await setText(tri, 'callout', callout);
-    if (i % 5 === 0) {
-      await appendLogLine(tri, 'eventLog', `[ingest] t+${(i * 0.1).toFixed(1)}s batch checkpoint`);
-    }
+    if (i % 5 === 0) appendLog(`[ingest] t+${(i * 0.1).toFixed(1)}s batch checkpoint`);
+    await publish();
     await sleep(100);
   }
 }
 
-async function runRulesSweep(tri: Tri, seed: number) {
+async function runRulesSweep(seed: number) {
   const lines = [
     'Receipt attached for L1',
     'Merchant in allow-list',
@@ -432,166 +395,138 @@ async function runRulesSweep(tri: Tri, seed: number) {
   const ticks = lines.length;
   for (let t = 0; t < ticks; t++) {
     acc += (acc ? '\n' : '') + `☑ ${lines[t]}`;
-    await setText(tri, 'checklist', acc);
-    await setText(tri, 'liveMetricB', `Rules passed ${t + 1} / ${ticks}`);
-    await setProgress(tri, Math.round(((t + 1) / ticks) * 100));
-    await setText(tri, 'liveMetricA', `Risk band: ${r() > 0.5 ? 'LOW' : 'MED'}`);
+    ui.checklist = acc;
+    ui.liveMetricB = `Rules passed ${t + 1} / ${ticks}`;
+    ui.progressPct = Math.round(((t + 1) / ticks) * 100);
+    ui.liveMetricA = `Risk band: ${r() > 0.5 ? 'LOW' : 'MED'}`;
+    await publish();
     await sleep(120);
   }
 }
 
-async function runCompileSweep(tri: Tri) {
+async function runCompileSweep() {
   for (let i = 0; i <= 16; i++) {
-    await setText(tri, 'liveMetricA', `Rolling up line items… ${i} / 16`);
-    await setProgress(tri, Math.round((i / 16) * 100));
+    ui.liveMetricA = `Rolling up line items… ${i} / 16`;
+    ui.progressPct = Math.round((i / 16) * 100);
+    await publish();
     await sleep(75);
   }
 }
 
 function confidenceBar(pct: number): string {
   const n = Math.min(20, Math.max(0, Math.round(pct / 5)));
-  const filled = '█'.repeat(n);
-  const empty = '░'.repeat(20 - n);
-  return `${filled}${empty} ${pct.toFixed(0)}%`;
+  return `${'█'.repeat(n)}${'░'.repeat(20 - n)} ${pct.toFixed(0)}%`;
 }
 
-async function runApprovalSweep(tri: Tri, r: () => number) {
+async function runApprovalSweep(r: () => number) {
   for (let i = 0; i < 14; i++) {
     const pct = 55 + (i / 13) * 41 + r() * 2;
-    await setText(
-      tri,
-      'liveMetricA',
-      `Approver confidence\n${confidenceBar(Math.min(99, pct))}`,
-    );
-    await setProgress(tri, Math.round(((i + 1) / 14) * 100));
+    ui.liveMetricA = `Approver confidence\n${confidenceBar(Math.min(99, pct))}`;
+    ui.progressPct = Math.round(((i + 1) / 14) * 100);
+    await publish();
     await sleep(90);
   }
+}
+
+/** Transient (non-state) effects: invoke directly on every connected tab. */
+const knownTabs = new Set<string>();
+async function fanOut(fn: string, payload: Record<string, unknown>) {
+  const tasks = Array.from(knownTabs).map((tab) =>
+    iii
+      .trigger({ function_id: `${TAB_PREFIX}${tab}::dom::${fn}`, payload })
+      .catch((err) => logger.warn('fanOut failed', { tab, fn, error: String(err) })),
+  );
+  await Promise.all(tasks);
 }
 
 async function runBeat(
   seed: number,
   beat: number,
-  counter: ReturnType<typeof createCounter>,
   opts: { emitExplain: boolean; chainAllExplain?: boolean },
 ) {
-  const { tri, stats } = counter;
   const report = buildExpenseReport(seed);
   const r = mulberry32(seed ^ beat);
 
   switch (beat) {
     case 0: {
-      await setText(tri, 'eventLog', '');
-      await setText(tri, 'checklist', '—');
-      await setCssVar(tri, '--accent', '#475569');
-      await setTitle(tri, `Expense ${report.reportId} · reviewing`);
-      await localSet(tri, 'expense:caseId', report.reportId);
-      await setText(
-        tri,
-        'headline',
-        `Case ${report.reportId} — ${report.employee.name} · ${report.employee.costCenter}`,
-      );
-      await setText(tri, 'reportJson', '(full JSON after compile step)');
-      await appendLogLine(
-        tri,
-        'eventLog',
-        `[${new Date().toISOString()}] Case id saved to localStorage`,
-      );
-      await setText(tri, 'callout', 'Live updates = remote triggers');
-      await runValidationSweep(tri, seed);
-      await setText(
-        tri,
-        'headline',
-        `Case ${report.reportId} — validation complete, ready for rules`,
-      );
+      ui.eventLog = '';
+      ui.checklist = '—';
+      ui.accent = '#475569';
+      ui.title = `Expense ${report.reportId} · reviewing`;
+      ui.headline = `Case ${report.reportId} — ${report.employee.name} · ${report.employee.costCenter}`;
+      ui.reportJson = '(full JSON after compile step)';
+      appendLog(`[${new Date().toISOString()}] Case ${report.reportId} opened`);
+      ui.callout = 'Live updates = state-driven';
+      await publish();
+      await runValidationSweep(seed);
+      ui.headline = `Case ${report.reportId} — validation complete, ready for rules`;
+      await publish();
       break;
     }
     case 1: {
-      await setText(tri, 'checklist', '');
-      await setText(tri, 'callout', 'Batched checklist');
-      await runRulesSweep(tri, seed);
-      await setText(tri, 'headline', `Case ${report.reportId} — policy checks complete`);
-      await appendLogLine(
-        tri,
-        'eventLog',
+      ui.checklist = '';
+      ui.callout = 'Batched checklist';
+      await publish();
+      await runRulesSweep(seed);
+      ui.headline = `Case ${report.reportId} — policy checks complete`;
+      appendLog(
         `[rules] duplicate-risk floor ${(report.policy.duplicateInvoiceRisk * 100).toFixed(1)}%`,
       );
+      await publish();
       break;
     }
     case 2: {
-      await setText(tri, 'callout', 'Big JSON, one trigger');
-      await runCompileSweep(tri);
-      await setText(tri, 'reportJson', JSON.stringify(report, null, 2));
-      await setText(tri, 'headline', `Case ${report.reportId} — compiled payload ready`);
-      await appendLogLine(
-        tri,
-        'eventLog',
-        `[compile] audit checksum ${report.audit.checksum.toString(16)}`,
-      );
+      ui.callout = 'Big JSON, one snapshot';
+      await publish();
+      await runCompileSweep();
+      ui.reportJson = JSON.stringify(report, null, 2);
+      ui.headline = `Case ${report.reportId} — compiled payload ready`;
+      appendLog(`[compile] audit checksum ${report.audit.checksum.toString(16)}`);
+      await publish();
       break;
     }
     case 3: {
-      await setCssVar(tri, '--accent', '#15803d');
-      await setText(tri, 'callout', 'Chained UI state');
-      await runApprovalSweep(tri, r);
-      await setText(tri, 'headline', `Case ${report.reportId} — APPROVED (simulated)`);
-      await appendLogLine(
-        tri,
-        'eventLog',
-        `[approve] band ${report.policy.approverBand} sign-off`,
-      );
+      ui.accent = '#15803d';
+      ui.callout = 'Chained UI state';
+      await publish();
+      await runApprovalSweep(r);
+      ui.headline = `Case ${report.reportId} — APPROVED (simulated)`;
+      appendLog(`[approve] band ${report.policy.approverBand} sign-off`);
+      await publish();
       break;
     }
     case 4: {
-      const commit = JSON.stringify({
-        reportId: report.reportId,
-        postedAt: Date.now(),
-        checksum: report.audit.checksum,
-      });
-      await setText(tri, 'callout', 'Web APIs only');
-      await localSet(tri, 'expense:lastPost', commit);
-      await beep(tri, 660, 100);
-      await setTitle(tri, `Expense ${report.reportId} · posted`);
-      await setText(tri, 'headline', `Case ${report.reportId} — posted to accounting (demo)`);
-      await appendLogLine(
-        tri,
-        'eventLog',
-        `[post] saved ${commit.length} B to localStorage expense:lastPost`,
+      ui.callout = 'Web APIs only';
+      ui.title = `Expense ${report.reportId} · posted`;
+      ui.headline = `Case ${report.reportId} — posted to accounting (demo)`;
+      appendLog(
+        `[post] commit ${report.audit.checksum.toString(16)} written via state snapshot`,
       );
-      await setProgress(tri, 100);
+      ui.progressPct = 100;
+      await publish();
+      // transient per-tab effect — beep on every connected browser
+      await fanOut('beep', { freq: 660, ms: 120 });
       break;
     }
     default:
       throw new Error(`invalid beat ${beat}`);
   }
 
-  const explain = EXPLAIN[beat]!;
-  const invStats = stats();
-  await persistSessionState(seed, beat, report.reportId);
+  await persistSession(seed, beat, report.reportId);
   await enqueueAuditEvent(seed, beat, report.reportId);
 
   if (opts.emitExplain) {
     const cap = MAX_BEAT + 1;
-    const chrome: ChromePayload = {
-      status:
-        beat >= MAX_BEAT
-          ? 'Done — Start again to replay'
-          : 'Continue for the next step',
-      stepLabel: `Step ${beat + 1} / ${cap}`,
-      startDisabled: false,
-      nextDisabled: beat >= MAX_BEAT,
-      autoDisabled: false,
-    };
-    await emitExplainAndChrome(
-      tri,
-      beat,
-      explain,
-      invStats,
-      opts.chainAllExplain ?? false,
-      chrome,
-    );
+    ui.explain = EXPLAIN[beat]!;
+    ui.explainStats = getPublishStats();
+    ui.explainChainAll = opts.chainAllExplain ?? false;
+    ui.status =
+      beat >= MAX_BEAT ? 'Done — Start again to replay' : 'Continue for the next step';
+    ui.stepLabel = `Step ${beat + 1} / ${cap}`;
+    ui.startDisabled = false;
+    ui.nextDisabled = beat >= MAX_BEAT;
+    await publish();
   }
-
-  return { explain, stats: invStats };
 }
 
 iii.registerFunction(
@@ -602,46 +537,43 @@ iii.registerFunction(
   },
 );
 
+async function startRunningChrome(beatLabel: number, totalLabel: number) {
+  ui.status = `Running step ${beatLabel} / ${totalLabel}…`;
+  ui.stepLabel = `Step ${beatLabel} / ${totalLabel}`;
+  ui.startDisabled = true;
+  ui.nextDisabled = true;
+  await publish();
+}
+
 async function runChainAll(seed: number) {
-  const counter = createCounter();
-  const { tri, stats } = counter;
+  resetPublishCounter();
   const cap = MAX_BEAT + 1;
-  await applyChrome(tri, {
-    status: 'Running all steps…',
-    stepLabel: `Step 1 / ${cap}`,
-    startDisabled: true,
-    nextDisabled: true,
-    autoDisabled: true,
-  });
+  await startRunningChrome(1, cap);
   for (let b = 0; b <= MAX_BEAT; b++) {
     if (b > 0) {
       await sleep(450);
-      await setText(tri, 'status', `Running step ${b + 1} / ${cap}…`);
+      ui.status = `Running step ${b + 1} / ${cap}…`;
+      ui.stepLabel = `Step ${b + 1} / ${cap}`;
+      await publish();
       await sleep(200);
     }
-    await runBeat(seed, b, counter, { emitExplain: false });
+    await runBeat(seed, b, { emitExplain: false });
   }
-  await emitExplainAndChrome(tri, MAX_BEAT, EXPLAIN[MAX_BEAT]!, stats(), true, {
-    status: 'Done — Start again to replay',
-    stepLabel: `Step ${cap} / ${cap} (done)`,
-    startDisabled: false,
-    nextDisabled: true,
-    autoDisabled: false,
-  });
+  ui.explain = EXPLAIN[MAX_BEAT]!;
+  ui.explainStats = getPublishStats();
+  ui.explainChainAll = true;
+  ui.status = 'Done — Start again to replay';
+  ui.stepLabel = `Step ${cap} / ${cap} (done)`;
+  ui.startDisabled = false;
+  ui.nextDisabled = true;
+  await publish();
 }
 
 async function runSingleBeat(seed: number, beat: number) {
-  const counter = createCounter();
-  const { tri } = counter;
+  resetPublishCounter();
   const cap = MAX_BEAT + 1;
-  await applyChrome(tri, {
-    status: `Running step ${beat + 1}…`,
-    stepLabel: `Step ${beat + 1} / ${cap}`,
-    startDisabled: true,
-    nextDisabled: true,
-    autoDisabled: true,
-  });
-  await runBeat(seed, beat, counter, { emitExplain: true, chainAllExplain: false });
+  await startRunningChrome(beat + 1, cap);
+  await runBeat(seed, beat, { emitExplain: true, chainAllExplain: false });
 }
 
 iii.registerFunction(
@@ -655,93 +587,117 @@ iii.registerFunction(
     }
     const beat = typeof payload.beat === 'number' ? payload.beat | 0 : 0;
     if (beat < 0 || beat > MAX_BEAT) return { ok: false, error: 'beat out of range' };
-    logger.info('tutorial::beat', { seed, beat });
     await runSingleBeat(seed, beat);
     return { ok: true, seed, beat, maxBeat: MAX_BEAT, chainAll: false };
   },
 );
 
 iii.registerFunction('tutorial::onStart', async () => {
-  const probe = createCounter();
-  const auto = await getProp<boolean>(probe.tri, 'autoChain', 'checked');
   const seed = (Math.random() * 0xffffffff) >>> 0;
-  await iii.trigger({
-    function_id: 'state::set',
-    payload: {
-      scope: STATE_SCOPE,
-      key: SESSION_KEY,
-      value: { seed, lastBeat: -1, reportId: '', updatedAt: Date.now() },
-    },
-  });
-  if (auto) {
+  await persistSession(seed, -1, '');
+  if (ui.autoChain) {
     await runChainAll(seed);
   } else {
     await runSingleBeat(seed, 0);
   }
-  return { ok: true, seed, auto };
+  return { ok: true, seed, autoChain: ui.autoChain };
 });
 
 iii.registerFunction('tutorial::onNext', async () => {
-  const session = await readSessionState();
+  const session = await readSession();
   if (!session) return { ok: false, error: 'no active session' };
   const { seed, lastBeat } = session;
-  if (lastBeat < 0 || lastBeat >= MAX_BEAT) {
-    return { ok: false, error: 'no next beat' };
-  }
+  if (lastBeat < 0 || lastBeat >= MAX_BEAT) return { ok: false, error: 'no next beat' };
   await runSingleBeat(seed, lastBeat + 1);
   return { ok: true, seed, beat: lastBeat + 1 };
 });
 
-let browserReady = false;
-async function bootstrapBrowser() {
-  const counter = createCounter();
-  const { tri } = counter;
-  await bindEvent(tri, 'start', 'click', 'tutorial::onStart');
-  await bindEvent(tri, 'next', 'click', 'tutorial::onNext');
-  await applyChrome(tri, {
-    status: 'Ready — press Start',
-    stepLabel: '',
-    startDisabled: false,
-    nextDisabled: true,
-    autoDisabled: false,
+iii.registerFunction(
+  'tutorial::setAutoChain',
+  async (payload: { checked?: boolean }) => {
+    ui.autoChain = !!payload.checked;
+    await publish();
+    return { ok: true, autoChain: ui.autoChain };
+  },
+);
+
+/** Wire one tab's click events to the worker handlers. Idempotent at the
+ *  browser side: addEventListener handler dedupes by key. */
+async function bootstrapTab(tabId: string) {
+  const bind = (id: string, event: string, function_id: string) =>
+    iii.trigger({
+      function_id: `${TAB_PREFIX}${tabId}::dom::addEventListener`,
+      payload: { id, event, trigger: { function_id, payload: {} } },
+    });
+  await bind('start', 'click', 'tutorial::onStart');
+  await bind('next', 'click', 'tutorial::onNext');
+  await bind('autoChain', 'change', 'tutorial::setAutoChain');
+  // initial paint — state reactions only fire on subsequent changes,
+  // so push the current snapshot directly to this tab.
+  await iii.trigger({
+    function_id: `${TAB_PREFIX}${tabId}::ui::apply`,
+    payload: { new_value: { generation, ops: buildOps(ui) } },
   });
 }
 
-const BROWSER_PROBE_FN = 'browser::dom::addEventListener';
+function extractTabIds(fnIds: string[]): Set<string> {
+  const tabs = new Set<string>();
+  for (const id of fnIds) {
+    if (!id.startsWith(TAB_PREFIX)) continue;
+    if (!id.endsWith('::ui::apply')) continue;
+    const tab = id.slice(TAB_PREFIX.length, id.length - '::ui::apply'.length);
+    if (tab) tabs.add(tab);
+  }
+  return tabs;
+}
 
-function evaluateBrowserAvailability(ids: Set<string>) {
-  const ready = ids.has(BROWSER_PROBE_FN);
-  if (ready && !browserReady) {
-    browserReady = true;
-    logger.info('browser detected — wiring UI');
-    bootstrapBrowser().catch((err) => {
-      browserReady = false;
-      logger.error('bootstrapBrowser failed', { error: String(err) });
-    });
-  } else if (!ready && browserReady) {
-    browserReady = false;
-    logger.info('browser disconnected');
+function reconcileTabs(currentIds: string[]) {
+  const tabs = extractTabIds(currentIds);
+  for (const tab of tabs) {
+    if (!knownTabs.has(tab)) {
+      knownTabs.add(tab);
+      logger.info('tab connected — bootstrapping', { tab });
+      bootstrapTab(tab).catch((err) => {
+        knownTabs.delete(tab);
+        logger.error('bootstrapTab failed', { tab, error: String(err) });
+      });
+    }
+  }
+  for (const tab of knownTabs) {
+    if (!tabs.has(tab)) {
+      knownTabs.delete(tab);
+      logger.info('tab disconnected', { tab });
+    }
   }
 }
 
 iii.onFunctionsAvailable((fns) => {
-  evaluateBrowserAvailability(new Set(fns.map((f) => f.function_id)));
+  reconcileTabs(fns.map((f) => f.function_id));
 });
 
-/** onFunctionsAvailable only fires on subsequent change events; poll once at startup
- *  to catch a browser that registered before this worker came online. */
-async function pollForBrowserUntilReady() {
-  for (let i = 0; i < 60 && !browserReady; i++) {
+/** onFunctionsAvailable only fires on subsequent change events. Poll once at
+ *  startup so any tab that connected before this worker came online still gets
+ *  bootstrapped. After the first hit we rely entirely on the live subscription. */
+async function pollForTabs() {
+  for (let i = 0; i < 30; i++) {
     try {
       const fns = await iii.listFunctions();
-      evaluateBrowserAvailability(new Set(fns.map((f) => f.function_id)));
+      reconcileTabs(fns.map((f) => f.function_id));
     } catch (err) {
       logger.warn('listFunctions poll failed', { error: String(err) });
     }
-    if (browserReady) return;
+    if (knownTabs.size > 0) return;
     await sleep(1000);
   }
 }
-void pollForBrowserUntilReady();
 
-console.log('expense-tutorial — tutorial::beat / tutorial::onStart / tutorial::onNext');
+async function bootstrapWorker() {
+  ui = defaultUi();
+  generation = 0;
+  resetPublishCounter();
+  await publish();
+  void pollForTabs();
+}
+bootstrapWorker().catch((err) => logger.error('bootstrapWorker failed', { error: String(err) }));
+
+console.log('expense-tutorial — state-driven, multi-tab via iii-state-reactions');
