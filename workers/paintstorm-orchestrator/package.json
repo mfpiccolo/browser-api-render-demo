@@ -2,7 +2,7 @@
   "name": "paintstorm-orchestrator",
   "version": "0.1.0",
   "type": "module",
-  "description": "Triggers browser::paint::* and math::add for the Paintstorm demo",
+  "description": "Satellite pass demo: orchestrates browser::* handlers from apps/paintstorm",
   "scripts": {
     "dev": "tsx watch src/worker.ts",
     "build": "tsc"

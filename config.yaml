@@ -14,9 +14,33 @@ workers:
       logs_console_output: true
       sampling_ratio: 1.0
 
-  - name: iii-queue
+  # Key-value state (ctx.state / SDK state API). Required for persistent function state.
+  - name: iii-state
     config:
       adapter:
+        name: kv
+        config:
+          store_method: file_based
+          file_path: ./data/state_store
+
+  # Named queues, retries, DLQ. Required for TriggerAction.Enqueue.
+  - name: iii-queue
+    config:
+      queue_configs:
+        default:
+          max_retries: 5
+          concurrency: 5
+          type: standard
+        expense-audit:
+          max_retries: 3
+          concurrency: 2
+          type: standard
+      adapter:
         name: builtin
+        config:
+          store_method: file_based
+          file_path: ./data/queue_store
+
   - name: paintstorm-orchestrator
-    worker_path: /Users/mikepiccolo/code/quickstart/workers/paintstorm-orchestrator
+    # Resolve from directory where you start iii (repo root recommended)
+    worker_path: ./workers/paintstorm-orchestrator

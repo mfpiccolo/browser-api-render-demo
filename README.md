@@ -1,21 +1,27 @@
 # Quickstart
 
-A quickstart example project that shows you how to scaffold a cross-language project, compose Python and TypeScript workers, and incrementally add functionality to a live system with zero downtime.
+Example iii project: a **TypeScript orchestrator** runs a **business-shaped demo** (expense report approval) while a **browser tab** only registers thin `browser::*` handlers (DOM text, `localStorage`, CSS variables, title, audio, progress). No canvas — the story is easy to read.
 
-| Worker                     | Language   | Function               | Does                                                                 |
-| -------------------------- | ---------- | ---------------------- | -------------------------------------------------------------------- |
-| `caller-worker`            | TypeScript | `math::add_two_numbers` | Calls `math::add` (Python) and returns the result                   |
-| `paintstorm-orchestrator`  | TypeScript | `demo::run`             | `trigger`s `browser::*` handlers on the tab ([apps/paintstorm](apps/paintstorm)) |
+| Worker                    | Language   | Function         | Does                                                                 |
+| ------------------------- | ---------- | ---------------- | -------------------------------------------------------------------- |
+| `paintstorm-orchestrator` | TypeScript | `tutorial::beat` | **Expense approval demo** → `browser::*` ([apps/paintstorm](apps/paintstorm)) |
 
-Continue with the tutorial at: https://iii.dev/docs/quickstart
+More iii docs: https://iii.dev/docs/quickstart
 
-### Browser worker (minimal)
+### Engine workers (`config.yaml`)
 
-The page is ~40 lines of TypeScript: **`registerFunction`** for real APIs — `document`, `localStorage`, **`CanvasRenderingContext2D`**, `document.title`. The orchestrator only **`trigger`s** those ids.
+The bundled config enables **`iii-observability`**, **`iii-state`** (KV store for the state API), **`iii-queue`** (named queues / `TriggerAction.Enqueue`), and your **`paintstorm-orchestrator`** app worker. State and queue data persist under `./data/` (gitignored). Start iii from the repo root so `./workers/paintstorm-orchestrator` resolves.
+
+### Expense approval demo
+
+**Scenario (fictional):** open case → policy checklist → full ERP-style JSON → approver confidence → post to accounting (demo `localStorage` + beep).
+
+**What to notice**
+
+- **Plain-English explanations**: Each response includes **`explain`** — `summary`, numbered **`happened`** steps (what the orchestration did), one **`iii`** takeaway, and **`stats`** (`triggerCount`, `durationMs`).
+- **Live UI without client timers**: Sweeps use `await sleep` + many `trigger` calls inside **one** worker invocation; the tab does not own business logic or pacing.
+- **Pacing**: **Start** then **Continue** for each step, or check **Run all steps (one click)** for `{ chainAll: true }` (single long invocation).
 
 1. Run iii + **`paintstorm-orchestrator`**, then `cd apps/paintstorm && npm run dev`.
-2. Open the app, click **Run backend demo** (or invoke **`demo::run`**).
-
-Set **`VITE_III_URL`** if the WebSocket is not `ws://localhost:49134`.
-
-The **`math-worker`** folder is for the main tutorial; it is optional for this demo.
+2. **Start** — step 1 runs (includes a validation sweep). Use **Continue** for steps 2–5, or **Run all steps** for one-shot.
+3. Set **`VITE_III_URL`** if the WebSocket is not `ws://localhost:49134`.

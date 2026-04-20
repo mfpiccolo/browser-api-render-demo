@@ -3,17 +3,65 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>iii browser worker</title>
+    <title>iii · expense approval demo</title>
   </head>
   <body>
-    <main>
-      <p id="status">Connecting…</p>
-      <p id="line1"></p>
-      <p id="line2"></p>
-      <p>localStorage demo key <code>demo:kv</code>: <span id="kv">—</span></p>
-      <canvas id="cv" width="360" height="100"></canvas>
-      <pre id="log"></pre>
-      <button type="button" id="go">Run backend demo</button>
+    <main class="shell">
+      <header>
+        <h1>Expense report (demo)</h1>
+        <p class="lede">
+          The <strong>orchestrator</strong> holds ERP-shaped data and pacing. This page only registers small
+          <code>browser::*</code> handlers. The right column lists <strong>what actually ran</strong> after
+          each step — in plain English.
+        </p>
+        <div class="actions">
+          <button type="button" id="start">Start</button>
+          <button type="button" id="next" disabled>Continue</button>
+          <label class="auto">
+            <input type="checkbox" id="autoChain" />
+            Run all steps (one click)
+          </label>
+          <span id="stepLabel"></span>
+        </div>
+      </header>
+
+      <p id="status" class="statusLine">Connecting…</p>
+
+      <section class="layout">
+        <div class="sim">
+          <p id="callout" class="callout">—</p>
+          <h2 id="headline" class="headline">—</h2>
+
+          <div class="liveRow">
+            <span id="liveMetricA" class="metric">—</span>
+            <span id="liveMetricB" class="metric">—</span>
+          </div>
+
+          <div
+            class="progressWrap"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+            id="progressWrap"
+          >
+            <div class="progressBar" id="progressBar"></div>
+          </div>
+
+          <h3 class="blockTitle">Policy checklist</h3>
+          <pre id="checklist" class="checklist">—</pre>
+
+          <h3 class="blockTitle">Report payload (from worker)</h3>
+          <pre id="reportJson" class="reportJson">—</pre>
+
+          <h3 class="blockTitle">Event log</h3>
+          <pre id="eventLog" class="eventLog"></pre>
+        </div>
+
+        <aside id="explain" class="explain" aria-live="polite">
+          <p class="muted">Press Start to run step 1.</p>
+        </aside>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
